@@ -1,0 +1,91 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{--o:#D97757;color-scheme:dark}*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{background:#000;color:#fff;font:16px system-ui,sans-serif;padding:env(safe-area-inset-top) 20px 170px}
+h1{font-size:38px;margin:24px 0 16px}h2{font-size:23px;margin:28px 0 10px}small{color:#999;display:block}
+button,input{font:inherit;color:inherit;background:#222;border:0;border-radius:24px;padding:10px 16px}
+img{object-fit:cover;background:#222}
+.row{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #222}.row img{width:52px;height:52px;border-radius:6px}
+.row div,.card{min-width:0}.row b,.row small,.card b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shelf{display:flex;gap:14px;overflow-x:auto}.card{flex:0 0 42%}.card img{width:100%;aspect-ratio:1;border-radius:10px}.round img{border-radius:50%}
+#view{animation:in .3s ease}@keyframes in{from{opacity:0;transform:translateY(10px)}}
+nav,#mini{position:fixed;left:14px;right:14px;background:#1e1e1eee;border:1px solid #333;border-radius:40px;display:flex}
+nav{bottom:calc(12px + env(safe-area-inset-bottom))}nav button{flex:1;background:none;font-size:12px;padding:10px 0}nav b{display:block;font-size:24px}nav .on{color:var(--o)}
+#mini{bottom:calc(96px + env(safe-area-inset-bottom));padding:8px 20px;justify-content:space-between;align-items:center}
+.sheet{position:fixed;inset:0;overflow:auto;padding:40px 30px;background:linear-gradient(#5c3a2d,#16121c);transform:translateY(105%);transition:transform .4s cubic-bezier(.2,.8,.2,1);z-index:2}.sheet.open{transform:none}
+#art{width:100%;aspect-ratio:1;border-radius:14px;margin:20px 0}
+.bar{display:flex;justify-content:space-around;margin:24px 0}.bar button{background:none;font-size:30px}
+input[type=range]{width:100%;accent-color:var(--o);padding:0}
+#lyr p{font-size:24px;font-weight:700;opacity:.35;margin:16px 0;transition:.3s}#lyr p.on{opacity:1;color:var(--o)}
+.hero{position:relative;margin:0 -20px}.hero img{width:100%;height:330px;display:block}.hero b{position:absolute;left:20px;bottom:14px;font-size:32px;text-shadow:0 2px 12px #000}
+[hidden]{display:none!important}
+</style>
+<main id=view></main>
+<div id=mini hidden onclick="sheet('player')"><span id=mt></span><span>▲</span></div>
+<nav></nav>
+<section class=sheet id=player><button onclick=shut()>⌄</button><img id=art><h2 id=t></h2><small id=a></small><button id=like onclick=like()>☆</button>
+<input type=range id=seek value=0 onchange="ctl('seek?position_ms='+this.value,'PUT')"><small id=time></small>
+<div class=bar><button onclick="ctl('previous','POST')">⏮</button><button id=pp onclick="ctl(now.playing?'pause':'play','PUT')">▶</button><button onclick="ctl('next','POST')">⏭</button></div>
+<div class=bar><button onclick=lyrics() aria-label=Lyrics>💬</button><button onclick=devices() aria-label=Devices>💻</button><button onclick=queue() aria-label=Queue>☰</button></div></section>
+<section class=sheet id=extra><button onclick="this.parentNode.classList.remove('open')">⌄</button><div id=lyr></div></section>
+<script>
+const $=id=>document.getElementById(id),T=window.__TAURI__,R='didify://callback',S=localStorage;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),enc=encodeURIComponent;
+let now={},lines=[],acts=[],tab='Home',dev;
+const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
+async function login(){const id=$('cid').value.trim(),v=b64(crypto.getRandomValues(new Uint8Array(48)));S.cid=id;S.v=v;
+const c=b64(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)));
+T.opener.openUrl('https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:id,response_type:'code',redirect_uri:R,code_challenge_method:'S256',code_challenge:c,scope:'user-library-read user-library-modify user-follow-read user-follow-modify playlist-read-private playlist-read-collaborative user-read-recently-played user-read-playback-state user-modify-playback-state'}))}
+async function token(p){const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({client_id:S.cid,...p})}),j=await r.json();
+if(!r.ok){delete S.at;delete S.rt;start();throw Error(j.error)}S.at=j.access_token;if(j.refresh_token)S.rt=j.refresh_token;S.exp=Date.now()+j.expires_in*1000-60000}
+async function api(path,method='GET',body){if(Date.now()>+S.exp)await token({grant_type:'refresh_token',refresh_token:S.rt});
+const r=await fetch('https://api.spotify.com/v1/'+path,{method,headers:{Authorization:'Bearer '+S.at,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+if(!r.ok)throw Error('Spotify error '+r.status);const x=await r.text();try{return JSON.parse(x)}catch{return null}}
+addEventListener('unhandledrejection',e=>alert(e.reason.message));
+const pic=x=>esc((x.images||x.album?.images)?.[0]?.url||''),by=x=>esc(x.artists?.map(a=>a.name).join(', ')||x.owner?.display_name||'');
+const act=f=>`onclick="acts[${acts.push(f)-1}]()"`;
+const rows=l=>l.filter(Boolean).map((x,i,all)=>`<div class=row ${act(()=>x.type=='track'?play(all.slice(i,i+50)):open_(x))}><img src="${pic(x)}"><div><b>${esc(x.name)}</b><small>${by(x)}</small></div></div>`).join('');
+const shelf=(l,c='')=>`<div class=shelf>${l.filter(Boolean).map(x=>`<div class="card ${c}" ${act(()=>open_(x))}><img src="${pic(x)}"><b>${esc(x.name)}</b><small>${by(x)}</small></div>`).join('')}</div>`;
+const show=h=>{const v=$('view');v.style.animation='none';v.offsetWidth;v.style.animation='';v.innerHTML=h;scrollTo(0,0)};
+const find=(q,type,o=0)=>api(`search?q=${enc(q)}&type=${type}&limit=10&offset=${o}`);
+const pages={
+async Home(){const[r,p]=await Promise.all([api('me/player/recently-played?limit=10'),api('me/playlists?limit=20')]);return'<h2>Your playlists</h2>'+shelf(p.items)+'<h2>Recently played</h2>'+rows(r.items.map(i=>i.track))},
+async New(){return shelf((await find('tag:new','album')).albums.items)},
+async Library(){const[l,p,al,ar]=await Promise.all([api('me/tracks?limit=50'),api('me/playlists?limit=50'),api('me/albums?limit=20'),api('me/following?type=artist&limit=50')]);
+return'<h2>Playlists</h2>'+shelf(p.items)+'<h2>Albums</h2>'+shelf(al.items.map(i=>i.album))+'<h2>Following</h2>'+shelf(ar.artists.items,'round')+'<h2>Liked songs</h2>'+rows(l.items.map(i=>i.track))},
+async Search(){return'<input placeholder="Artists, songs, albums" style=width:100% onchange=search(this.value)><div id=res></div>'}};
+async function search(q){const r=await find(q,'artist,track,album');$('res').innerHTML='<h2>Artists</h2>'+shelf(r.artists.items,'round')+'<h2>Songs</h2>'+rows(r.tracks.items)+'<h2>Albums</h2>'+shelf(r.albums.items)}
+async function go(t){tab=t;document.querySelector('nav').innerHTML=Object.entries({Home:'⌂',New:'⊞',Library:'♫',Search:'⌕'}).map(([n,i])=>`<button class="${n==t?'on':''}" onclick="go('${n}')"><b>${i}</b>${n}</button>`).join('');
+show(`<h1>${t}</h1>`);const h=await pages[t]();if(tab==t)show(`<h1>${t}</h1>`+h)}
+async function open_(x){const back='<h2><button onclick=go(tab)>← Back</button></h2>';
+if(x.type=='artist'){const[s,al,si,f]=await Promise.all([find(`artist:"${x.name}"`,'track'),api(`artists/${x.id}/albums?include_groups=album&limit=10`),api(`artists/${x.id}/albums?include_groups=single&limit=10`),api('me/library/contains?uris='+x.uri)]);
+let on=f[0];const hero=`<div class=hero ${act(()=>about(x))}><img src="${pic(x)}"><b>About ${esc(x.name)}</b></div>`;
+show(back+`<div class=hero><img src="${pic(x)}"><b>${esc(x.name)}</b></div><p><br><button id=fol ${act(async()=>{await api('me/library?uris='+x.uri,on?'DELETE':'PUT');on=!on;$('fol').textContent=on?'Following':'Follow'})}>${on?'Following':'Follow'}</button></p><h2>Top songs</h2>${rows(s.tracks.items.filter(t=>t.artists.some(a=>a.id==x.id)))}<h2>Albums</h2>${shelf(al.items)}<h2>Singles & EPs</h2>${shelf(si.items)}<br>${hero}`)}
+else{const isP=x.type=='playlist',r=await api(isP?`playlists/${x.id}/items?limit=50`:`albums/${x.id}/tracks?limit=50`);
+show(back+`<h1>${esc(x.name)}</h1>`+rows(isP?r.items.map(i=>i.item||i.track):r.items.map(t=>({...t,album:x}))))}}
+async function about(x){sheet('extra');$('lyr').textContent='Loading…';
+const j=await(await fetch('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&gsrsearch='+enc(x.name+' musician'))).json();
+$('lyr').innerHTML=`<h1>${esc(x.name)}</h1><p style="font-size:16px;opacity:1">${esc(Object.values(j.query?.pages||{})[0]?.extract||'No biography found.')}</p><small>From Wikipedia</small><br><button ${act(()=>T.opener.openUrl('https://open.spotify.com/artist/'+x.id))}>Open in Spotify</button>`}
+const sheet=id=>$(id).classList.add('open'),shut=()=>$('player').classList.remove('open');
+async function play(list){const d=(await api('me/player/devices')).devices,u=d.find(v=>v.is_active)||d.find(v=>v.type=='Smartphone')||d[0];
+if(!u){alert('Opening Spotify. Come back and tap the song again.');return T.opener.openUrl(list[0].uri)}
+await api('me/player/play?device_id='+u.id,'PUT',{uris:list.map(t=>t.uri)});sheet('player');setTimeout(poll,600)}
+async function ctl(c,m){await api('me/player/'+c,m);setTimeout(poll,500)}
+const mm=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+async function poll(){if(!S.rt||document.hidden)return;const p=await api('me/player'),t=p?.item;if(!t)return;const fresh=now.item?.id!=t.id;now={item:t,playing:p.is_playing,ms:p.progress_ms,at:Date.now()};
+$('pp').textContent=p.is_playing?'⏸':'▶';$('mini').hidden=false;if(fresh){lines=[];$('art').src=t.album.images[0]?.url;$('t').textContent=$('mt').textContent=t.name;$('a').textContent=t.artists.map(a=>a.name).join(', ');$('seek').max=t.duration_ms;
+$('like').textContent=(await api('me/library/contains?uris='+t.uri))[0]?'★':'☆';if($('lyr').dataset.on&&$('extra').classList.contains('open'))lyrics()}}
+async function like(){const on=$('like').textContent=='★';await api('me/library?uris='+now.item.uri,on?'DELETE':'PUT');$('like').textContent=on?'☆':'★'}
+async function lyrics(){const t=now.item;if(!t)return;sheet('extra');const L=$('lyr');L.dataset.on=1;L.textContent='Loading…';
+const r=await fetch('https://lrclib.net/api/get?'+new URLSearchParams({track_name:t.name,artist_name:t.artists[0].name,album_name:t.album.name,duration:Math.round(t.duration_ms/1000)}));
+const j=r.ok?await r.json():{};lines=(j.syncedLyrics||'').split('\n').map(l=>l.match(/\[(\d+):([\d.]+)\](.*)/)).filter(Boolean).map(m=>[(+m[1]*60+ +m[2])*1000,m[3]]);
+L.innerHTML=(lines.length?lines.map(l=>l[1]):(j.plainLyrics||'No lyrics found.').split('\n')).map(s=>`<p>${esc(s)||'♪'}</p>`).join('')}
+async function devices(){sheet('extra');delete $('lyr').dataset.on;lines=[];const d=(await api('me/player/devices')).devices;$('lyr').innerHTML='<h2>Devices</h2>'+d.map(v=>`<p><button ${act(()=>api('me/player','PUT',{device_ids:[v.id]}))}>${esc(v.name)}</button></p>`).join('')}
+async function queue(){sheet('extra');delete $('lyr').dataset.on;lines=[];$('lyr').innerHTML='<h2>Up next</h2>'+rows((await api('me/player/queue')).queue)}
+let cur=-1;setInterval(()=>{if(!now.item)return;const ms=now.ms+(now.playing?Date.now()-now.at:0);$('seek').value=ms;$('time').textContent=mm(ms)+' / '+mm(now.item.duration_ms);
+const i=lines.findLastIndex(l=>l[0]<=ms),p=$('lyr').children;if(lines.length&&p[i]&&!p[i].classList.contains('on')){p[cur]?.classList.remove('on');p[i].classList.add('on');p[i].scrollIntoView({block:'center',behavior:'smooth'});cur=i}},300);
+setInterval(poll,4000);
+function start(){if(S.rt){go('Home');poll()}else show(`<h1>Didify</h1><p>Log in with Spotify to bring in your music.</p><br><input id=cid placeholder="Spotify Client ID" value="${esc(S.cid||'')}" style=width:100%><br><br><button onclick=login() style=background:var(--o)>Log in with Spotify</button>`)}
+let used;async function cb(urls){const c=urls&&new URL(urls[0]).searchParams.get('code');if(!c||c==used||S.rt)return;used=c;await token({grant_type:'authorization_code',code:c,redirect_uri:R,code_verifier:S.v});start()}
+T.deepLink.onOpenUrl(cb);T.deepLink.getCurrent().then(cb);start();
+</script>

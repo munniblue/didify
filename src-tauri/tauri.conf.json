@@ -1,0 +1,5 @@
+{"productName":"Didify","version":"0.1.0","identifier":"com.didify.app",
+"build":{"frontendDist":"../dist"},
+"app":{"withGlobalTauri":true,"windows":[{"title":"Didify"}],"security":{"csp":null}},
+"bundle":{"active":true},
+"plugins":{"deep-link":{"mobile":[{"scheme":["didify"],"appLink":false}]}}}
